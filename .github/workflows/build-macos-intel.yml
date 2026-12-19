@@ -1,0 +1,62 @@
+
+name: Build SeekStorm for macOS Intel
+
+on:
+  workflow_dispatch:
+    inputs:
+      seekstorm_ref:
+        description: "SeekStorm Git tag or commit SHA"
+        required: true
+        default: "v5.4.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS x64
+    runs-on: macos-15-intel
+
+    steps:
+      # 1. 直接检出作者的原始仓库，不需要 Fork
+      - name: Checkout SeekStorm
+        uses: actions/checkout@v4
+        with:
+          repository: SeekStorm/SeekStorm
+          ref: ${{ inputs.seekstorm_ref }}
+          path: seekstorm-src
+
+      # 2. 安装 Rust 工具链
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      # 3. 编译
+      - name: Build SeekStorm
+        working-directory: seekstorm-src
+        run: cargo build --release --target x86_64-apple-darwin
+
+      # 4. 验证编译产物
+      - name: Verify binary
+        run: |
+          BIN="seekstorm-src/target/x86_64-apple-darwin/release/seekstorm_server"
+
+          test -f "$BIN"
+
+          echo "Binary information:"
+          file "$BIN"
+
+          file "$BIN" | grep -E 'Mach-O 64-bit.*x86_64'
+
+          mkdir -p "$RUNNER_TEMP/seekstorm-macos-x64"
+          cp "$BIN" "$RUNNER_TEMP/seekstorm-macos-x64/"
+          chmod +x "$RUNNER_TEMP/seekstorm-macos-x64/seekstorm_server"
+
+      # 5. 上传构建产物
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekstorm-macos-x64
+          path: ${{ runner.temp }}/seekstorm-macos-x64/seekstorm_server
+          retention-days: 30

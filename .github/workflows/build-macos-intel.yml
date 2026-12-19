@@ -30,7 +30,7 @@ jobs:
 
           # macOS Intel
           - name: macOS Intel
-            os: macos-15
+            os: macos-15-intel
             target: x86_64-apple-darwin
             binary: seekstorm_server
             artifact: seekstorm-macos-x64

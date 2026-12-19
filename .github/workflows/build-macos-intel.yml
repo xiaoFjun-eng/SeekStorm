@@ -1,5 +1,5 @@
 
-name: Build SeekStorm for macOS Intel
+name: Build SeekStorm - All Platforms
 
 on:
   workflow_dispatch:
@@ -7,56 +7,127 @@ on:
       seekstorm_ref:
         description: "SeekStorm Git tag or commit SHA"
         required: true
-        default: "v5.4.0"
+        type: string
+        default: "337efe0c1bcb2dd3f77f6699f517311a9dc3b01c"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build macOS x64
-    runs-on: macos-15-intel
+    name: Build ${{ matrix.name }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x64
+          - name: Windows x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: seekstorm_server.exe
+            artifact: seekstorm-windows-x64
+
+          # macOS Intel
+          - name: macOS Intel
+            os: macos-15
+            target: x86_64-apple-darwin
+            binary: seekstorm_server
+            artifact: seekstorm-macos-x64
+
+          # macOS Apple Silicon
+          - name: macOS ARM64
+            os: macos-15
+            target: aarch64-apple-darwin
+            binary: seekstorm_server
+            artifact: seekstorm-macos-arm64
+
+          # Linux x64
+          - name: Linux x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            binary: seekstorm_server
+            artifact: seekstorm-linux-x64
+
+    runs-on: ${{ matrix.os }}
 
     steps:
-      # 1. 直接检出作者的原始仓库，不需要 Fork
+      # 1. Checkout 自己的 Fork 代码库
       - name: Checkout SeekStorm
         uses: actions/checkout@v4
         with:
-          repository: SeekStorm/SeekStorm
+          repository: xiaoFjun-eng/SeekStorm
           ref: ${{ inputs.seekstorm_ref }}
           path: seekstorm-src
 
-      # 2. 安装 Rust 工具链
+      # 2. 安装 Rust 工具链和目标平台
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
-      # 3. 编译
+      # 3. 显示构建环境
+      - name: Show build environment
+        run: |
+          rustc --version
+          cargo --version
+          rustc -vV
+
+      # 4. 编译 SeekStorm
       - name: Build SeekStorm
         working-directory: seekstorm-src
-        run: cargo build --release --target x86_64-apple-darwin
+        run: cargo build --release --target ${{ matrix.target }}
 
-      # 4. 验证编译产物
-      - name: Verify binary
+      # 5. 验证 Windows 二进制
+      - name: Verify Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          BIN="seekstorm-src/target/x86_64-apple-darwin/release/seekstorm_server"
+          $bin = "seekstorm-src/target/${{ matrix.target }}/release/${{ matrix.binary }}"
+
+          if (!(Test-Path $bin)) {
+            throw "Binary not found: $bin"
+          }
+
+          $item = Get-Item $bin
+          if ($item.Length -eq 0) {
+            throw "Binary is empty"
+          }
+
+          Write-Host "Binary: $bin"
+          Write-Host "Size: $($item.Length) bytes"
+
+      # 6. 验证 macOS / Linux 二进制
+      - name: Verify Unix binary
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          BIN="seekstorm-src/target/${{ matrix.target }}/release/${{ matrix.binary }}"
 
           test -f "$BIN"
+          test -s "$BIN"
+          chmod +x "$BIN"
 
           echo "Binary information:"
           file "$BIN"
 
-          file "$BIN" | grep -E 'Mach-O 64-bit.*x86_64'
+          case "${{ matrix.target }}" in
+            x86_64-apple-darwin)
+              file "$BIN" | grep -E 'Mach-O 64-bit.*x86_64'
+              ;;
+            aarch64-apple-darwin)
+              file "$BIN" | grep -E 'Mach-O 64-bit.*arm64'
+              ;;
+            x86_64-unknown-linux-gnu)
+              file "$BIN" | grep -E 'ELF 64-bit.*x86-64'
+              ;;
+          esac
 
-          mkdir -p "$RUNNER_TEMP/seekstorm-macos-x64"
-          cp "$BIN" "$RUNNER_TEMP/seekstorm-macos-x64/"
-          chmod +x "$RUNNER_TEMP/seekstorm-macos-x64/seekstorm_server"
-
-      # 5. 上传构建产物
+      # 7. 上传当前平台的二进制
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
-          name: seekstorm-macos-x64
-          path: ${{ runner.temp }}/seekstorm-macos-x64/seekstorm_server
+          name: ${{ matrix.artifact }}
+          path: seekstorm-src/target/${{ matrix.target }}/release/${{ matrix.binary }}
+          if-no-files-found: error
           retention-days: 30
